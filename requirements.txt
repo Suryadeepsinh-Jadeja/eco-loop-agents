@@ -1,0 +1,6 @@
+eppy==0.5.63
+streamlit==1.36.0
+groq==0.9.0
+pandas==2.2.2
+plotly==5.22.0
+python-dotenv==1.0.1
