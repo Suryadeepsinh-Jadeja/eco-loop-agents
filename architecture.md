@@ -101,7 +101,7 @@ Traditional controllers (PID, rule-based) require manual tuning for every buildi
 We specifically chose this model because:
 - **Open source:** Meta released Llama under a permissive license. No proprietary model dependency.
 - **Size vs capability:** 8B parameters is the sweet spot for structured JSON reasoning tasks. Larger models add latency without meaningfully improving setpoint decisions.
-- **Groq hosting:** The Groq LPU (Language Processing Unit) runs this model at ~200ms per inference, making real-time 30-minute control loops feasible. Running locally on an 8GB MacBook Air would take 5–10 seconds per step.
+- **Groq hosting:** The Groq LPU (Language Processing Unit) runs this model at ~200ms per inference, making real-time 30-minute control loops feasible. Running locally on an 8GB MacBook Air would take 10-20 seconds per step.
 
 ### Prompt Engineering Strategy
 
