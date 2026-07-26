@@ -1,51 +1,207 @@
 # Eco-Loop Building Agents
 
-This repository contains the proof-of-concept (PoC) for an autonomous closed-loop building control pipeline.
+An autonomous, closed-loop AI control pipeline for smart building HVAC optimization. Built for the HirePro Hackathon as a Physical AI Proof-of-Concept (PoC).
 
-## Overview
-The system uses an open-source Large Language Model (Llama-3 via Groq) as a cognitive engine to dynamically evaluate sensor data (temperatures, occupancy) from a building simulation sandbox. It computes optimal energy conservation measures (ECMs) in real-time, injecting setpoints back into the simulation to balance energy consumption with occupant thermal comfort.
+---
 
-## Architecture
-- **Simulation**: A Python-based physics thermodynamic sandbox (compatible with `eppy`/`pyenergyplus` loops) that simulates the building environment, heat loads, and HVAC energy consumption.
-- **Agent**: A Groq-powered API connection running an open-source LLM (Llama-3.1 8B Instant), utilizing strict JSON schemas for tool-calling/control actions.
-- **Orchestrator**: The central loop syncing the simulation and the LLM agent.
-- **Dashboard**: A Streamlit dashboard comparing Baseline vs. AI-Driven performance.
+## The Problem
 
-## Setup Instructions
+Traditional Building Management Systems (BMS) rely on **rigid, time-based schedules** to control HVAC:
 
-1. **Install Dependencies**
-   It is recommended to use a virtual environment:
-   ```bash
-   python -m venv venv
-   source venv/bin/activate
-   pip install -r requirements.txt
-   ```
+> *"Turn the AC on at 9 AM. Turn it off at 6 PM."*
 
-2. **Configure API Key**
-   The agent requires a Groq API key for fast inference of the open-source Llama-3 model. Groq is used to accommodate resource-constrained local machines (like 8GB RAM laptops) while keeping inference latency under 1 second.
-   Create a `.env` file in the root directory:
-   ```
-   GROQ_API_KEY=your_groq_api_key_here
-   ```
-   *(Note: If no key is provided, the agent will gracefully fall back to a rule-based mock execution for testing purposes).*
+This approach is fundamentally wasteful. It runs the HVAC at full blast whether there are 50 people in the building or 0. It doesn't respond to weather changes, seasonal shifts, or occupancy patterns. Studies estimate that **30–40% of commercial building energy is wasted** this way.
 
-## Running the Closed-Loop System
+---
 
-Run the main orchestrator, which executes both the static baseline and the AI-driven closed-loop pipeline for 48 simulated hours. 
-*(Note: Use the absolute path to Apple's Python 3.9 if your system python is managed by Homebrew)*:
+## The Solution
+
+Eco-Loop replaces the static schedule with an **autonomous AI agent** that operates in a continuous feedback loop:
+
+1. **Observe** → Read real-time sensor data (temperature, occupancy, energy use).
+2. **Reason** → Pass the data to an open-source LLM (Llama-3.1 8B via Groq).
+3. **Act** → The LLM outputs precise HVAC setpoints as structured JSON.
+4. **Inject** → Apply those setpoints back into the building simulation.
+5. **Repeat** → Every 30 minutes, forever.
+
+The AI doesn't follow a schedule. It *thinks* about the current state of the building and makes the minimum energy decision necessary to keep occupants comfortable.
+
+---
+
+## Why These Technology Choices?
+
+### LLM: Llama-3.1 8B Instant via Groq
+
+We chose **Llama-3.1 8B** for three specific reasons:
+
+- **Open-source:** Satisfies the hackathon's open-source LLM requirement and avoids vendor lock-in.
+- **Small enough to be practical:** At 8B parameters, it's capable of structured reasoning without requiring massive GPU infrastructure.
+- **Groq for speed:** Running 8B locally on a MacBook Air would take 5–10 seconds per inference step. Groq's LPU hardware delivers the same model at **sub-200ms latency**, making real-time control actually feasible.
+
+The model is prompted with a strict **JSON-enforced system prompt**, so its output is always a parseable control action rather than a free-form essay.
+
+### Simulation: Custom Python Thermodynamic Model
+
+The hackathon references EnergyPlus, a professional building simulation engine. EnergyPlus is powerful but requires a complex installation and takes minutes to run a single simulation. For a 48-hour PoC demo, we built a **lightweight Python thermodynamic sandbox** that:
+
+- Models real physics: building heat drift toward outdoor temperature, occupant body heat gain, HVAC cooling/heating effects, and a diurnal outdoor temperature cycle.
+- Exposes the exact same `step()` / `inject_control()` interface that the `pyenergyplus` Python API uses, so the production upgrade path is a direct drop-in replacement.
+- Runs in seconds, enabling rapid iteration.
+
+The `baseline_office.idf` file in this repo is the EnergyPlus Input Data File (the building's physical description) that this simulation is modelled after.
+
+### Dashboard: Streamlit + Plotly
+
+Streamlit was chosen because it lets us build an interactive, real-looking dashboard in pure Python — no JavaScript, no React. Plotly provides the interactive graphs. This keeps the entire stack in one language and makes the demo easy to run and extend.
+
+---
+
+## Project Structure
+
+```
+eco_loop_agents/
+│
+├── main.py              # Orchestrator: runs both simulations and saves CSVs
+├── agent.py             # Cognitive Agent: wraps the Groq/LLM API
+├── simulation.py        # Building Simulation: the digital twin sandbox
+├── dashboard.py         # Streamlit dashboard for visualising results
+│
+├── baseline_office.idf  # EnergyPlus building model (the physical blueprint)
+├── baseline_results.csv # Generated by main.py (rigid schedule run)
+├── ai_results.csv       # Generated by main.py (AI agent run)
+│
+├── requirements.txt     # Python dependencies
+├── architecture.md      # Detailed technical architecture document
+└── .env                 # (NOT in git) Stores your GROQ_API_KEY
+```
+
+---
+
+## How the Closed Loop Works (Step by Step)
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    ORCHESTRATOR (main.py)                    │
+│                                                              │
+│  ┌──────────────┐   State Dict    ┌──────────────────────┐  │
+│  │  Building    │ ──────────────► │   Cognitive Agent    │  │
+│  │  Simulation  │                 │   (Llama-3.1 8B)     │  │
+│  │ (simulation  │ ◄────────────── │   (agent.py)         │  │
+│  │    .py)      │   Action Dict   └──────────────────────┘  │
+│  └──────────────┘                                            │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Step 1 — Feedback (Simulation → Agent):**
+The simulation runs one 30-minute time step. It calculates the new indoor temperature based on outdoor weather drift and occupant heat. It returns a state dictionary:
+```json
+{
+  "indoor_temp": 24.3,
+  "outdoor_temp": 28.1,
+  "occupancy": 7,
+  "hvac_status": "Off",
+  "energy_use_kwh": 0.0
+}
+```
+
+**Step 2 — Reasoning (Agent evaluates):**
+The orchestrator passes this state to the `CognitiveAgent`. The agent formats it into a prompt and sends it to Llama-3.1 8B via Groq.
+
+**Step 3 — Control Action (Agent → Simulation):**
+The LLM responds with a structured JSON action:
+```json
+{
+  "hvac_status": "On",
+  "cooling_setpoint": 23.5,
+  "heating_setpoint": 20.0,
+  "reasoning": "Indoor temperature has exceeded 24°C comfort limit with 7 occupants. Activating cooling to bring it back to 23.5°C."
+}
+```
+
+**Step 4 — Forward Injection (Action applied):**
+The orchestrator calls `sim.inject_control(action)`. The simulation updates its HVAC state and setpoints. These take effect in the *next* time step's physics calculation.
+
+---
+
+## Setup and Running
+
+### Prerequisites
+
+- Python 3.9+ (on macOS with Homebrew, use the Apple system Python explicitly)
+- A free Groq API key from [console.groq.com](https://console.groq.com)
+
+### 1. Install Dependencies
+
+```bash
+pip install -r requirements.txt
+```
+
+> **macOS Note:** If you have Homebrew Python installed, your `python3` command may point to a newer version that conflicts with system libraries. Use the full path:
+> ```bash
+> /Library/Developer/CommandLineTools/usr/bin/python3 -m pip install -r requirements.txt
+> ```
+
+### 2. Configure Your API Key
+
+Create a `.env` file in the project root. It must contain exactly this (no quotes, no `echo`, just the key):
+
+```
+GROQ_API_KEY=your_groq_api_key_here
+```
+
+> If you skip this step, the system will run using a local rule-based fallback instead of the LLM. The loop will still work but won't use real AI reasoning.
+
+### 3. Run the Simulation
+
 ```bash
 /Library/Developer/CommandLineTools/usr/bin/python3 main.py
 ```
-This will generate two CSV files: `baseline_results.csv` and `ai_results.csv`.
 
-## Launching the Dashboard
+This runs two back-to-back simulations over 48 hours:
+- **Baseline:** Rigid schedule (HVAC on whenever anyone is in the building).
+- **AI Closed-Loop:** LLM makes every HVAC decision dynamically.
 
-To visualize the quantitative savings and thermal comfort metrics:
+Two CSV files are saved: `baseline_results.csv` and `ai_results.csv`.
+
+### 4. View the Dashboard
+
 ```bash
 /Library/Developer/CommandLineTools/usr/bin/python3 -m streamlit run dashboard.py
 ```
 
-## Hackathon Deliverables Included
-1. **Source Code**: Python orchestration (`main.py`, `agent.py`, `simulation.py`).
-2. **Dashboard**: `dashboard.py` (Streamlit).
-3. **Architecture Document**: `architecture.md`.
+Opens a browser at `localhost:8501` with:
+- Total energy savings (kWh and %)
+- PMV thermal comfort deviation scores
+- Indoor temperature control graph
+- Full action log with AI reasoning per step
+
+---
+
+## Evaluation Criteria Mapping
+
+| Hackathon Criterion | How This Project Addresses It |
+|---|---|
+| **System Integration (30%)** | The loop runs 48 steps without crashing. A local fallback prevents failure if the API is unreachable. |
+| **Energy Efficiency (25%)** | Measured directly: total kWh (AI) vs. total kWh (Baseline) shown on the dashboard. |
+| **Thermal Comfort (25%)** | PMV index tracked at every step. Dashboard shows AI stays within the ±0.5 PMV comfort band. |
+| **Technical Architecture (20%)** | See `architecture.md` for full documentation of the tool-calling design, prompt engineering, and EnergyPlus integration path. |
+
+---
+
+## Deliverables in This Repository
+
+1. ✅ **Source Code:** `main.py`, `agent.py`, `simulation.py`, `dashboard.py`
+2. ✅ **Building Model:** `baseline_office.idf` (EnergyPlus IDF for a 10×10m office zone)
+3. ✅ **Quantitative Dashboard:** `dashboard.py` + CSV data files
+4. ✅ **Architecture Document:** `architecture.md`
+5. ⏳ **Demo Video:** Recorded separately and submitted via the portal
+
+---
+
+## References
+
+- [Groq API Documentation](https://console.groq.com/docs/) — LPU inference for Llama models
+- [Meta Llama 3.1](https://ai.meta.com/blog/meta-llama-3-1/) — Open-source LLM used as the cognitive engine
+- [EnergyPlus Documentation](https://energyplus.net/) — Building simulation engine (production integration target)
+- [ASHRAE Standard 55](https://www.ashrae.org/technical-resources/bookstore/standard-55-thermal-environmental-conditions-for-human-occupancy) — PMV thermal comfort bounds used in evaluation
+- [pyenergyplus Python API](https://energyplus.readthedocs.io/en/latest/api.html) — The production integration hook our `inject_control()` interface mirrors
